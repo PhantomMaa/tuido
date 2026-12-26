@@ -114,7 +114,8 @@ def run_add_command(todo_file: Path, content: str) -> int:
     # If file is empty or has no columns, create a basic structure
     if not lines or not any(line.startswith("## ") for line in lines):
         timestamp = datetime.now().strftime("%Y-%m-%dT%H:%M")
-        new_content = f"# TUIDO\n\n## Todo\n- {content} ~{timestamp}\n"
+        header = existing_content.rstrip() or "# TUIDO"
+        new_content = f"{header}\n\n## Todo\n- {content} ~{timestamp}\n"
         todo_file.write_text(new_content, encoding="utf-8")
         click.echo(f"✓ Added: {content}")
         return 0

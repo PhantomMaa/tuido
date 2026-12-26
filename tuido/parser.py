@@ -3,7 +3,14 @@ from pathlib import Path
 from tuido.models import Task, Board
 
 
-def parse_task_content(content: str) -> dict:
+GITHUB_REPO_PATTERN = r"[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+"
+GITHUB_ISSUE_PREFIX = r"<!--\s*github:"
+TIMESTAMP_PATTERN = r"~(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})"
+GITHUB_ASSIGNEE = re.compile(r"@[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?")
+TASK_METADATA_TOKEN = re.compile(rf"#\w+|![Pp][0-4]|{TIMESTAMP_PATTERN}")
+
+
+def parse_task_content(content: str, *, github: bool = False) -> dict:
     """Parse task content to extract metadata."""
     result = {
         "title": None,
@@ -11,14 +18,33 @@ def parse_task_content(content: str) -> dict:
         "tags": [],
         "priority": None,
         "updated_at": None,
+        "assignees": [],
+        "github_issue": None,
     }
 
-    # Extract timestamp first (e.g., ~2026-02-28T14:30) - it's always at the end
-    timestamp_pattern = r"~(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})"
-    timestamp_match = re.search(timestamp_pattern, content)
+    if github:
+        # A timestamp may follow a manually entered reference when added via CLI.
+        issue_match = re.search(rf"(?<!\S){GITHUB_ISSUE_PREFIX}\s*(.*?)\s*-->(?=\s*(?:{TIMESTAMP_PATTERN})?\s*$)", content)
+        if issue_match:
+            result["github_issue"] = issue_match.group(1)
+            content = content[:issue_match.start()] + content[issue_match.end():]
+
+        # Only standalone @logins in the trailing metadata are assignees.
+        mentions = []
+        for token in reversed(list(re.finditer(r"\S+", content))):
+            if GITHUB_ASSIGNEE.fullmatch(token[0]):
+                mentions.append(token)
+            elif not TASK_METADATA_TOKEN.fullmatch(token[0]):
+                break
+        for token in mentions:
+            content = content[:token.start()] + content[token.end():]
+        result["assignees"] = list(dict.fromkeys(token[0][1:].lower() for token in reversed(mentions)))
+
+    # Extract timestamp (e.g., ~2026-02-28T14:30)
+    timestamp_match = re.search(TIMESTAMP_PATTERN, content)
     if timestamp_match:
         result["updated_at"] = timestamp_match.group(1)
-        content = re.sub(timestamp_pattern, "", content).strip()
+        content = re.sub(TIMESTAMP_PATTERN, "", content).strip()
 
     # Extract project from trailing [project] format (global view)
     # Match pattern like "task title 「ProjectName」" (after timestamp is removed)
@@ -137,17 +163,20 @@ def parse_todo_file(file_path: Path) -> Board:
         raise FileNotFoundError(f"TODO.md not found at {file_path}")
 
     with open(file_path, "r", encoding="utf-8") as f:
-        lines = f.readlines()
+        board, _ = parse_todo_lines(f.readlines())
+    return board
 
-    # Parse front matter settings
+
+def parse_todo_lines(lines: list[str]) -> tuple[Board, dict[int, Task]]:
+    """Parse a board and map zero-based source lines to tasks for targeted writeback."""
     settings, start_idx = parse_front_matter(lines)
-
-    board = Board(title="TODO Board")
-    board.settings = settings
+    board = Board(title="TODO Board", settings=settings)
+    github = board.remote_provider == "github"
+    task_lines: dict[int, Task] = {}
 
     current_column = None
-    for _, line in enumerate(lines[start_idx:], start_idx + 1):
-        stripped = line.strip()
+    for line_index in range(start_idx, len(lines)):
+        stripped = lines[line_index].strip()
         if not stripped:
             continue
 
@@ -169,24 +198,17 @@ def parse_todo_file(file_path: Path) -> Board:
                     board.columns[current_column] = []
 
             content = stripped[2:].strip()
-            metadata = parse_task_content(content)
+            metadata = parse_task_content(content, github=github)
 
-            task = Task(
-                title=metadata["title"],
-                column=current_column,
-                tags=metadata["tags"],
-                priority=metadata["priority"],
-                project=metadata["project"],
-                updated_at=metadata["updated_at"],
-            )
-
+            task = Task(column=current_column, **{key: value for key, value in metadata.items() if key != "content"})
             board.columns[current_column].append(task)
+            task_lines[line_index] = task
 
     # 如果没有解析到任何栏目，使用默认值
     if not board.columns:
         board.columns = {"Todo": [], "Active": [], "Done": []}
 
-    return board
+    return board, task_lines
 
 
 def save_todo_file(file_path: Path, board: Board) -> None:
@@ -224,8 +246,12 @@ def save_todo_file(file_path: Path, board: Board) -> None:
             content += " " + " ".join(f"#{tag}" for tag in task.tags)
         if task.priority:
             content += f" !{task.priority.upper()}"
+        if task.assignees:
+            content += " " + " ".join(f"@{login}" for login in task.assignees)
         if task.updated_at:
             content += f" ~{task.updated_at}"
+        if task.github_issue is not None:
+            content += f" <!-- github: {task.github_issue} -->"
         return f"- {content}"
 
     # 按栏目顺序写入（board.columns 是有序 dict）

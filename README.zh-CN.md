@@ -12,7 +12,7 @@
 - 🏷️ 支持标签（#标签）、优先级（!P0/!P1/!P2/!P3/!P4）、时间戳（~YYYY-MM-DDTHH:MM）
 - 💾 自动保存更改到 TODO.md
 - 🌏 **全局视图** - 从飞书表格查看所有项目的任务
-- 🔄 **双向同步** - 推送到和拉取自飞书表格
+- 🔄 **远程同步** - 双向同步飞书表格，或推送到 GitHub Issues
 
 ## 安装
 
@@ -42,7 +42,7 @@ tuido list --priority P1
 # 添加新任务
 tuido add '修复 bug #bug !P0'
 
-# 推送任务到飞书表格
+# 推送任务到配置的远端（飞书或 GitHub Issues）
 tuido push
 
 # 从飞书表格拉取任务
@@ -189,6 +189,30 @@ tuido tui --remote
 使用你的飞书凭据创建 `~/.config/tuido/config.yaml`（见上文）。
 
 全局视图显示所有项目的任务，按状态列（Todo、Active、Review、Done）组织。
+
+## GitHub Issues 推送
+
+安装 GitHub CLI，运行 `gh auth login --hostname github.com` 登录。账号需要有目标仓库 Issue 的创建、更新权限。在 `TODO.md` 配置仓库：
+
+```markdown
+---
+remote:
+  provider: github
+  github_repo: acme/backend
+---
+
+## Todo
+- 修复登录重试 @alice @bob #bug !P1
+
+## Closed
+- 修复空指针 <!-- github: acme/backend#42 -->
+```
+
+- `tuido push --dry-run` 只预览，不写入；`tuido push` 在写入前会询问确认。如果同时打开了 TUI，推送前先保存，推送后按 `r` 刷新以载入新关联。
+- 普通列中未关联的任务会创建 open Issue；Tuido 将关联以隐藏注释写回。重命名或移动任务时保留注释。也可以手动添加上例中的注释来关联已有 Issue。
+- 移入 `## Closed` 会关闭已关联的 Issue，移出会重新打开。未关联的 `Closed` 任务会跳过；删除本地任务不会关闭或删除远端 Issue。
+- 任务末尾元数据中的独立 `@login` 会设置 Issue 的 Assignees。未写 `@login` 则保留远端原有负责人。标签、优先级和时间戳仅保留在本地。
+- 暂不支持 GitHub `pull`；`tuido --remote` 仍是飞书全局视图。
 
 ## 飞书同步
 

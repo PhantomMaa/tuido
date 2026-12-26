@@ -176,6 +176,8 @@ class Task(BaseModel):
     priority: Optional[str] = None
     project: Optional[str] = None  # 项目名称（用于全局视图）
     updated_at: Optional[str] = None  # 最后更新时间，格式: YYYY-MM-DDTHH:MM
+    assignees: list[str] = Field(default_factory=list)
+    github_issue: str | None = None  # OWNER/REPO#NUMBER
 
     def __str__(self) -> str:
         return f"[{self.column}] {self.title}"
@@ -193,6 +195,11 @@ class Board(BaseModel):
     title: str = "TODO Board"
     columns: dict[str, list[Task]] = {}
     settings: dict = {}
+
+    @property
+    def remote_provider(self) -> str:
+        remote = self.settings.get("remote")
+        return remote.get("provider", "feishu") if isinstance(remote, dict) else "feishu"
 
     def get_tasks_by_column(self, column: str) -> list[Task]:
         """Get all tasks in the given column."""

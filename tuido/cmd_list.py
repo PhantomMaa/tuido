@@ -132,6 +132,9 @@ def print_task(task: Task) -> None:
     if task.priority:
         line += f" !{task.priority}"
 
+    if task.assignees:
+        line += " " + " ".join(f"@{login}" for login in task.assignees)
+
     if task.updated_at:
         line += f" ~{task.updated_at}"
 

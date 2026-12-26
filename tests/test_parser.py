@@ -1,6 +1,11 @@
 """Tests for tuido.parser module."""
 
-from tuido.parser import parse_task_content
+import asyncio
+
+from textual.widgets import Input
+
+from tuido.parser import parse_task_content, parse_todo_file, save_todo_file
+from tuido.ui import TaskCard, TuidoApp
 
 
 # pytest tests/test_parser.py -s
@@ -124,3 +129,52 @@ class TestParseTaskContent:
         assert "「proj」" not in result["content"]
         assert "#tag" in result["content"]
         assert "!P1" in result["content"]
+
+
+def test_github_assignees_are_trailing_metadata():
+    result = parse_task_content("Ask @reviewer to check dev@example.com and `@var` @Alice #bug @bob !P1 @ALICE", github=True)
+    assert result["title"] == "Ask @reviewer to check dev@example.com and `@var`"
+    assert result["assignees"] == ["alice", "bob"]
+    assert result["tags"] == ["bug"]
+    assert result["priority"] == "P1"
+
+
+def test_github_metadata_round_trip(tmp_path):
+    path = tmp_path / "TODO.md"
+    path.write_text(
+        "---\nremote:\n  provider: github\n  github_repo: acme/backend\n---\n\n"
+        "## Active\n- Fix bug @alice #bug !P1 ~2026-02-28T14:30 <!-- github: acme/backend#42 -->\n\n## Closed\n"
+    )
+    board = parse_todo_file(path)
+    task = board.get_all_tasks()[0]
+    assert task.title == "Fix bug"
+    assert task.github_issue == "acme/backend#42"
+    assert task.updated_at == "2026-02-28T14:30"
+    assert "@alice" in TaskCard(task).render_task().plain
+    assert board.move_task_to_column(task, "Closed")
+    save_todo_file(path, board)
+    assert parse_todo_file(path) == board
+
+
+def test_tui_edit_preserves_github_reference(tmp_path):
+    path = tmp_path / "TODO.md"
+    path.write_text(
+        "---\nremote:\n  provider: github\n  github_repo: acme/backend\n---\n\n## Todo\n- Fix bug @alice #bug !P1 <!-- github: acme/backend#42 -->\n"
+    )
+    app = TuidoApp(parse_todo_file(path), path)
+
+    async def edit_task():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            assert len(app.query(TaskCard)) == 1
+            await pilot.press("e")
+            widget = app.screen.query_one(Input)
+            assert widget.value == "Fix bug #bug !P1 @alice"
+            widget.value = "Renamed #bug !P1 @bob"
+            await pilot.press("enter", "s")
+
+    asyncio.run(edit_task())
+    task = parse_todo_file(path).get_all_tasks()[0]
+    assert task.title == "Renamed"
+    assert task.assignees == ["bob"]
+    assert task.github_issue == "acme/backend#42"

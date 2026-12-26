@@ -14,7 +14,7 @@ A TUI (Terminal User Interface) Kanban board for TODO.md files.
 - 🏷️ Support for tags (#tag), priority (!P0/!P1/!P2/!P3/!P4), timestamp (~YYYY-MM-DDTHH:MM)
 - 💾 Save changes back to TODO.md
 - 🌏 **Global view** - View all projects' tasks from Feishu table
-- 🔄 **Bi-directional sync** - Push to and pull from Feishu table
+- 🔄 **Remote sync** - Push to and pull from Feishu, or push to GitHub Issues
 
 ## Installation
 
@@ -44,7 +44,7 @@ tuido list --priority P1
 # Add a new task
 tuido add 'Fix bug #bug !P0'
 
-# Push tasks to Feishu table
+# Push tasks to the configured remote (Feishu or GitHub Issues)
 tuido push
 
 # Pull tasks from Feishu table
@@ -191,6 +191,30 @@ tuido tui --remote
 Create `~/.config/tuido/config.yaml` with your Feishu credentials (see above).
 
 The global view displays tasks from all projects organized by status columns (Todo, Active, Review, Done).
+
+## GitHub Issues Push
+
+Install the GitHub CLI and authenticate once with `gh auth login --hostname github.com`. The account needs permission to create and update issues on the target repository. Configure the repository in `TODO.md`:
+
+```markdown
+---
+remote:
+  provider: github
+  github_repo: acme/backend
+---
+
+## Todo
+- Fix login retry @alice @bob #bug !P1
+
+## Closed
+- Fix a null pointer <!-- github: acme/backend#42 -->
+```
+
+- `tuido push --dry-run` previews changes without writing; `tuido push` asks for confirmation. Save any open TUI edits before pushing, then refresh the TUI to pick up the new Issue references.
+- Unlinked tasks in ordinary columns create open issues. Tuido writes back a hidden Issue reference; keep it when renaming or moving tasks. To link an existing Issue, add the comment shown above with its number.
+- `## Closed` closes linked Issues; moving them to any other column reopens them. Unlinked `Closed` tasks are skipped. Deleting a task locally never deletes or closes an Issue.
+- Standalone `@login` tokens in the trailing task metadata set Issue assignees. With no `@login`, current assignees are left untouched. Tags, priority, and timestamp remain local.
+- GitHub `pull` is not supported; `tuido --remote` still uses the Feishu global view.
 
 ## Feishu Sync
 

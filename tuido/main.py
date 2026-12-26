@@ -8,10 +8,11 @@ from loguru import logger
 from tuido.cmd_add import run_add_command, run_add_command_remote
 from tuido.cmd_create import run_create_command
 from tuido.cmd_tui import run_tui_command
+from tuido.cmd_github import run_github_push
 from tuido.cmd_list import run_list_command, run_list_command_remote
 from tuido.cmd_pull import run_pull_command
 from tuido.cmd_push import run_push_command, run_push_command_remote
-from tuido.parser import parse_todo_file
+from tuido.parser import parse_todo_file, parse_todo_lines
 from tuido import util
 
 
@@ -84,12 +85,15 @@ def list_command(ctx: click.Context, status: str, tag: str, priority: str) -> in
 
 
 @cli.command(name="push")
+@click.option("--dry-run", is_flag=True, help="Preview GitHub Issue changes without writing.")
 @click.pass_context
-def push_command(ctx: click.Context) -> int:
-    """Push tasks to Feishu table (requires remote config in TODO.md)."""
+def push_command(ctx: click.Context, dry_run: bool) -> int:
+    """Push tasks to Feishu or GitHub Issues as configured in TODO.md."""
     remote = ctx.obj["remote"]
     if remote:
-        # Push from global view
+        if dry_run:
+            click.echo("Error: --dry-run is only supported for GitHub Issues.", err=True)
+            return 1
         return run_push_command_remote()
 
     path = ctx.obj["path"]
@@ -99,7 +103,22 @@ def push_command(ctx: click.Context) -> int:
         click.echo("Use 'tuido create' to create a sample file.", err=True)
         return 1
 
-    board = parse_todo_file(todo_file)
+    try:
+        with todo_file.open(encoding="utf-8", newline="") as file:
+            lines = file.readlines()
+    except (OSError, UnicodeError) as exc:
+        click.echo(f"Error reading {todo_file}: {exc}", err=True)
+        return 1
+    board, task_lines = parse_todo_lines(lines)
+    if board.remote_provider == "github":
+        repo = board.settings["remote"].get("github_repo", "")
+        return run_github_push(repo, todo_file, lines, task_lines, dry_run=dry_run)
+    if board.remote_provider != "feishu":
+        click.echo(f"Error: unsupported remote.provider {board.remote_provider!r}.", err=True)
+        return 1
+    if dry_run:
+        click.echo("Error: --dry-run is only supported for GitHub Issues.", err=True)
+        return 1
     return run_push_command(board, todo_file)
 
 
@@ -110,7 +129,7 @@ def pull_command(ctx: click.Context) -> int:
     remote = ctx.obj["remote"]
     if remote:
         click.echo("Error: --remote is not supported for pull command", err=True)
-        ctx.exit(1)
+        return 1
 
     path = ctx.obj["path"]
     todo_file = util.find_todo_file(path.resolve())
@@ -120,15 +139,9 @@ def pull_command(ctx: click.Context) -> int:
         return 1
 
     board = parse_todo_file(todo_file)
-    return run_pull_command(board, todo_file)
-
-    todo_file = util.find_todo_file(path.resolve())
-    if not todo_file.exists():
-        click.echo(f"Error: TODO.md not found at {todo_file}", err=True)
-        click.echo("Use 'tuido create' to create a sample file.", err=True)
+    if board.remote_provider != "feishu":
+        click.echo("Error: pull is only supported for Feishu.", err=True)
         return 1
-
-    board = parse_todo_file(todo_file)
     return run_pull_command(board, todo_file)
 
 
@@ -141,7 +154,8 @@ def add_command(ctx: click.Context, content: str) -> int:
     If TODO.md exists locally, the task will be added to it.
     Use --remote to add directly to Feishu table.
 
-    The content can include tags (#tag) and priority (!P0-4).
+    The content can include tags (#tag), priority (!P0-4), and assignees
+    (@user, for GitHub boards).
     Examples:
         tuido add 'Fix login bug #bug !P0'
         tuido add 'Update documentation #docs'
@@ -184,9 +198,15 @@ def main():
     logger.remove()
     logger.add(lambda msg: print(msg, end=""), level="WARNING")
 
-    # Run CLI and exit with the returned exit code
-    # Click commands return int exit codes which are propagated here
-    sys.exit(cli())
+    # Disable Click's implicit exit(0) so command return values reach sys.exit.
+    try:
+        sys.exit(cli(standalone_mode=False))
+    except click.ClickException as exc:
+        exc.show()
+        sys.exit(exc.exit_code)
+    except click.Abort:
+        click.echo("Aborted!", err=True)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

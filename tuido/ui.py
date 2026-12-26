@@ -156,6 +156,9 @@ class TaskCard(Static):
             tags_str = " ".join(f"[yellow]#{tag}[/yellow]" for tag in self.task_obj.tags)
             meta_parts.append(tags_str)
 
+        if self.task_obj.assignees:
+            meta_parts.append(" ".join(f"[cyan]@{login}[/cyan]" for login in self.task_obj.assignees))
+
         # Add timestamp if available (date only)
         if self.task_obj.updated_at:
             date_str = self.task_obj.updated_at.split("T")[0] if "T" in self.task_obj.updated_at else self.task_obj.updated_at
@@ -706,13 +709,15 @@ class TuidoApp(App):
             """Handle the result from the add task screen."""
             if task_title:
                 # Parse metadata from task title (tags, priority, etc.)
-                metadata = parse_task_content(task_title)
+                metadata = parse_task_content(task_title, github=self.board.remote_provider == "github")
                 task = self.board.add_task(metadata["title"], current_column)
                 if task:
                     # Apply parsed metadata
                     task.tags = metadata["tags"]
                     task.priority = metadata["priority"]
                     task.project = metadata["project"]
+                    task.assignees = metadata["assignees"]
+                    task.github_issue = metadata["github_issue"]
                     self._kanban_board.refresh_board()
 
                     # Defer selection update until after DOM refresh
@@ -748,6 +753,7 @@ class TuidoApp(App):
                 parts.append(" ".join(f"#{tag}" for tag in task.tags))
             if task.priority:
                 parts.append(f"!{task.priority.upper()}")
+            parts.extend(f"@{login}" for login in task.assignees)
             return " ".join(parts)
 
         task_text = format_task_for_edit(task)
@@ -756,12 +762,13 @@ class TuidoApp(App):
             """Handle the result from the edit task screen."""
             if new_title and new_title != task_text:
                 # Parse metadata from new title (tags, priority, etc.)
-                metadata = parse_task_content(new_title)
-                # Update the task with parsed metadata
+                metadata = parse_task_content(new_title, github=self.board.remote_provider == "github")
+                # Update editable metadata without changing the hidden Issue reference.
                 task.title = metadata["title"]
                 task.tags = metadata["tags"]
                 task.priority = metadata["priority"]
                 task.project = metadata["project"]
+                task.assignees = metadata["assignees"]
                 # Update timestamp
                 from datetime import datetime
 
